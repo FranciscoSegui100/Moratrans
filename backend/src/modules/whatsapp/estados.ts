@@ -11,8 +11,8 @@ export const ID_ASESOR_DIRECTO = 'estado_asesor_directo';
 /**
  * Punto único para "el cliente contestó algo que no corresponde al estado
  * actual". Cada estado la llama en vez de mandar el texto de error directo:
- *  - 1era vez seguida: repite `mensaje` tal cual.
- *  - 2da vez seguida (o más, LIMITE_INTENTOS_INVALIDOS): agrega un botón para
+ *  - Primeras veces seguidas: repite `mensaje` tal cual.
+ *  - Al llegar a LIMITE_INTENTOS_INVALIDOS (3) seguidas: agrega un botón para
  *    hablar con un asesor, en vez de insistir con el mismo mensaje para siempre.
  * El contador se resetea solo en la próxima transición válida (setSesion).
  */
@@ -33,8 +33,8 @@ export async function manejarRespuestaInvalida(m: MensajeEntrante, mensaje: stri
 /**
  * ¿Este mensaje es el botón de "Hablar con asesor" que ofreció
  * manejarRespuestaInvalida? Si es así, escala directo (sin pasar por el
- * contador de 3 pedidos espontáneos de handleAsesor — acá ya quedó claro
- * que el bot no está entendiendo, no hace falta que insista más).
+ * formulario de consultaAsesor.flow.ts — acá ya quedó claro que el cliente
+ * no puede avanzar con el bot, obligarlo a completar datos lo dejaría trabado).
  */
 export function esAsesorDirecto(m: MensajeEntrante): boolean {
   return m.seleccionId === ID_ASESOR_DIRECTO;

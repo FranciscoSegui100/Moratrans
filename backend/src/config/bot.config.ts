@@ -6,10 +6,10 @@
  */
 
 /** Respuestas inválidas seguidas antes de ofrecerle al cliente hablar con un asesor. */
-export const LIMITE_INTENTOS_INVALIDOS = 2;
+export const LIMITE_INTENTOS_INVALIDOS = 3;
 
-/** Veces que el cliente tiene que pedir "asesor" espontáneamente antes de escalar. */
-export const INTENTOS_PARA_ESCALAR_ASESOR = 3;
+/** Mensajes sin reconocer seguidos de un chofer antes de avisarle al panel (ver chofer.flow.ts). */
+export const LIMITE_INTENTOS_INVALIDOS_CHOFER = 2;
 
 /**
  * Días de alquiler antes de que corresponda el retiro (se cuentan desde la

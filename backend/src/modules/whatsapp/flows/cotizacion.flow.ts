@@ -24,6 +24,7 @@ import { contenedoresDelCliente } from '../../../services/contenedorCliente.serv
 import { proximosDiasHabiles, formatearFechaLarga, venceHabil } from '../../../services/diasHabiles.service';
 import { manejarRespuestaInvalida } from '../estados';
 import { TIPOS_LUGAR, DIAS_ALQUILER_ANTES_RETIRO, HORARIO_BARRIO_PRIVADO } from '../../../config/bot.config';
+import { derivarSinSalida } from './asesor.flow';
 import type { MensajeEntrante } from '../messageRouter';
 import type { Sesion } from '../session.store';
 
@@ -242,8 +243,11 @@ async function manejarMismatchDepartamento(m: MensajeEntrante, sesion: Sesion): 
 
   const tarifa = await tarifaDeZona(departamentoDetectado);
   if (!tarifa) {
-    await sendText(to, `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía. Escribí *asesor* para coordinarlo.`);
-    await clearSesion(to);
+    await derivarSinSalida(
+      to,
+      `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía.`,
+      `${to} quiere un contenedor en ${departamentoDetectado} (zona sin tarifa activa)`,
+    );
     return;
   }
   await avanzarAConfirmarUbicacion(to, sesion, departamentoDetectado, destinoLat, destinoLng, destinoDireccion, true);
@@ -303,7 +307,6 @@ async function manejarEleccionUbicacionNuevo(m: MensajeEntrante, sesion: Sesion)
 
   if (m.seleccionId === 'nuevo_otra_ubicacion') {
     if (!(await pedirDepartamento(to, '📍 ¿A qué *departamento* llevamos el contenedor nuevo?'))) {
-      await clearSesion(to);
       return;
     }
     await setSesion({ telefono: to, flujo: 'cotizacion', paso: 'elegir_departamento', contexto: {} });
@@ -321,14 +324,20 @@ async function manejarEleccionUbicacionNuevo(m: MensajeEntrante, sesion: Sesion)
     destinoLng: number | null;
   };
   if (!zona) {
-    await clearSesion(to);
-    await sendText(to, '🙁 No tenemos la zona cargada para tu contenedor actual. Escribí *asesor* para coordinarlo.');
+    await derivarSinSalida(
+      to,
+      '🙁 No tenemos la zona cargada para tu contenedor actual.',
+      `${to} quiere otro contenedor en la misma dirección, pero su contenedor actual no tiene zona cargada`,
+    );
     return;
   }
   const tarifa = await tarifaDeZona(zona);
   if (!tarifa) {
-    await clearSesion(to);
-    await sendText(to, '🙁 No encontramos la tarifa para tu zona. Escribí *asesor* para coordinarlo.');
+    await derivarSinSalida(
+      to,
+      '🙁 No encontramos la tarifa para tu zona.',
+      `${to} quiere otro contenedor en ${zona} (zona sin tarifa activa)`,
+    );
     return;
   }
 
@@ -362,7 +371,6 @@ export async function handleCotizacion(m: MensajeEntrante, sesion: Sesion): Prom
   // Paso 0: arranque -> elegir departamento primero.
   if (!sesion.paso || sesion.paso === 'inicio') {
     if (!(await pedirDepartamento(to, '¡Genial! Elegí el *departamento* de destino:'))) {
-      await clearSesion(to);
       return;
     }
     await setSesion({ telefono: to, flujo: 'cotizacion', paso: 'elegir_departamento', contexto: {} });
@@ -398,7 +406,6 @@ export async function handleCotizacion(m: MensajeEntrante, sesion: Sesion): Prom
     }
     if (m.seleccionId === 'ubicacion_cambiar_depto') {
       if (!(await pedirDepartamento(to, '🧮 Elegí el *departamento* correcto:'))) {
-        await clearSesion(to);
         return;
       }
       await setSesion({ telefono: to, flujo: 'cotizacion', paso: 'elegir_departamento', contexto: {} });

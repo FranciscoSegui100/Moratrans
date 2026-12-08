@@ -19,6 +19,7 @@ import {
   combinarDireccionConIndicacion,
   normalizarIndicacion,
 } from './ubicacionZona.helper';
+import { derivarSinSalida } from './asesor.flow';
 import type { MensajeEntrante } from '../messageRouter';
 import type { Sesion } from '../session.store';
 
@@ -101,7 +102,6 @@ export async function handlePedirEntrega(m: MensajeEntrante, sesion: Sesion): Pr
 
 async function iniciarPedidoDireccion(to: string): Promise<void> {
   if (!(await pedirDepartamento(to, '¡Genial! Elegí el *departamento* de destino:'))) {
-    await clearSesion(to);
     return;
   }
   await setSesion({ telefono: to, flujo: 'pedir_entrega', paso: 'elegir_departamento_entrega', contexto: {} });
@@ -200,8 +200,11 @@ async function manejarMismatchDepartamento(m: MensajeEntrante, sesion: Sesion): 
     [departamentoDetectado],
   );
   if (!tarifa) {
-    await sendText(to, `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía. Escribí *asesor* para coordinarlo.`);
-    await clearSesion(to);
+    await derivarSinSalida(
+      to,
+      `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía.`,
+      `${to} (cuenta corriente) pidió una entrega en ${departamentoDetectado} (zona sin tarifa activa)`,
+    );
     return;
   }
   await pedirConfirmacion(to, destinoLat, destinoLng, destinoDireccion, departamentoDetectado, tarifa, true);
@@ -221,8 +224,11 @@ async function manejarUbicacionTexto(m: MensajeEntrante, sesion: Sesion): Promis
     [departamento],
   );
   if (!tarifa) {
-    await sendText(to, `🙁 No tenemos tarifa activa en *${departamento}* todavía. Escribí *asesor* para coordinarlo.`);
-    await clearSesion(to);
+    await derivarSinSalida(
+      to,
+      `🙁 No tenemos tarifa activa en *${departamento}* todavía.`,
+      `${to} (cuenta corriente) pidió una entrega en ${departamento} (zona sin tarifa activa)`,
+    );
     return;
   }
   await pedirConfirmacion(to, null, null, m.texto.trim(), departamento, tarifa, false);
@@ -270,7 +276,6 @@ async function manejarConfirmacion(m: MensajeEntrante, sesion: Sesion): Promise<
   }
   if (m.seleccionId === 'entrega_cambiar_depto') {
     if (!(await pedirDepartamento(to, '🧮 Elegí el *departamento* correcto:'))) {
-      await clearSesion(to);
       return;
     }
     await setSesion({ telefono: to, flujo: 'pedir_entrega', paso: 'elegir_departamento_entrega', contexto: {} });

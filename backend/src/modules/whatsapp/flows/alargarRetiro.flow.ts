@@ -8,7 +8,7 @@ import { adjuntarAUltimoMensaje } from '../chatLog.service';
 import { contenedoresDelCliente, ContenedorCliente } from '../../../services/contenedorCliente.service';
 import { datosBancarios, tieneCuentaCorrienteAprobada } from './pago.flow';
 import { manejarRespuestaInvalida } from '../estados';
-import { escalarAAsesor } from './asesor.flow';
+import { escalarAAsesor, derivarSinSalida } from './asesor.flow';
 import { DIAS_ALARGUE, DIAS_ALQUILER_ANTES_RETIRO, PORCENTAJE_ALARGUE } from '../../../config/bot.config';
 import { formatearFechaCorta } from '../../../services/diasHabiles.service';
 import { cancelarRetiroAutomatico } from '../../../services/retiroAutomatico.service';
@@ -99,8 +99,11 @@ async function pedirConfirmacion(to: string, cont: ContenedorCliente, sesion: Se
     return;
   }
   if (!cont.zona) {
-    await clearSesion(to);
-    await sendText(to, '🙁 No tenemos la zona cargada para tu contenedor actual. Escribí *asesor* para coordinarlo.');
+    await derivarSinSalida(
+      to,
+      '🙁 No tenemos la zona cargada para tu contenedor actual.',
+      `${to} quiere extender el retiro del contenedor ${cont.numero}, que no tiene zona cargada`,
+    );
     return;
   }
   const tarifa = await query<{ precio: string }>(
@@ -108,8 +111,11 @@ async function pedirConfirmacion(to: string, cont: ContenedorCliente, sesion: Se
     [cont.zona],
   );
   if (tarifa.length === 0) {
-    await clearSesion(to);
-    await sendText(to, '🙁 No encontramos la tarifa para tu zona. Escribí *asesor* para coordinarlo.');
+    await derivarSinSalida(
+      to,
+      '🙁 No encontramos la tarifa para tu zona.',
+      `${to} quiere extender el retiro del contenedor ${cont.numero} (zona ${cont.zona} sin tarifa activa)`,
+    );
     return;
   }
   const { precio } = tarifa[0];

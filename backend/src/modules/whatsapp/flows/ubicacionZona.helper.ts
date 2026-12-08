@@ -3,7 +3,7 @@ import { sendText, sendLocationRequest, sendList, sendButtons } from '../graphAp
 import { detectarDepartamento, distanciaALaBaseMasCercana } from '../../../services/geoDepartamento.service';
 import { obtenerOCrearCliente } from '../../../services/clientes.service';
 import { extraerLinkMaps, resolverCoordenadasDeLinkMaps } from '../../../services/mapsLink.service';
-import { escalarAAsesor } from './asesor.flow';
+import { escalarAAsesor, derivarSinSalida } from './asesor.flow';
 import type { MensajeEntrante } from '../messageRouter';
 import type { Sesion } from '../session.store';
 
@@ -129,7 +129,13 @@ export async function obtenerDepartamentosActivos(): Promise<string[]> {
 export async function pedirDepartamento(to: string, pregunta: string): Promise<boolean> {
   const departamentos = await obtenerDepartamentosActivos();
   if (departamentos.length === 0) {
-    await sendText(to, '🙁 No tenemos tarifas cargadas por el momento. Escribí *asesor* y te ayudamos igual.');
+    // Ya deriva al asesor acá: quien llama solo tiene que cortar (sin
+    // clearSesion, que borraría el modo humano que deja derivarSinSalida).
+    await derivarSinSalida(
+      to,
+      '🙁 No tenemos tarifas cargadas por el momento.',
+      `${to} quiso pedir una entrega y no hay ninguna tarifa activa cargada`,
+    );
     return false;
   }
   await sendList(to, '🧮 Departamento', pregunta, 'Ver departamentos', departamentos.map((d) => ({ id: `depto:${d}`, title: d })));
@@ -227,9 +233,12 @@ export async function verificarUbicacionConDepartamentoElegido(
     [departamentoDetectado],
   );
   if (!tarifa) {
-    await sendLocationRequest(
+    // El pin coincide con el departamento elegido: reenviarlo no cambia nada,
+    // así que no hay forma de seguir con el bot — pasa directo al asesor.
+    await derivarSinSalida(
       to,
-      `🙁 Detectamos tu ubicación en *${departamentoDetectado}*, pero no tenemos tarifa activa ahí todavía. Volvé a compartir tu ubicación, o escribí *asesor* para coordinarlo.`,
+      `🙁 Detectamos tu ubicación en *${departamentoDetectado}*, pero no tenemos tarifa activa ahí todavía.`,
+      `${to} compartió una ubicación en ${departamentoDetectado} (zona sin tarifa activa)`,
     );
     return { ok: false };
   }

@@ -130,7 +130,7 @@ async function pedirMedioPago(to: string, sesion: Sesion): Promise<void> {
   await setSesion({ ...sesion, paso: 'pago' });
 }
 
-const ETIQUETAS_MEDIO_PAGO: Record<string, string> = {
+export const ETIQUETAS_MEDIO_PAGO: Record<string, string> = {
   metodo_transferencia: '💸 Transferencia',
   metodo_efectivo: '💵 Efectivo',
   metodo_cuenta_corriente: '📋 Cuenta corriente',

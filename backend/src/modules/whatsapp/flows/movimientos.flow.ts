@@ -1,7 +1,6 @@
 import { query } from '../../../config/db';
 import { sendText, sendButtons, motivoErrorWa } from '../graphApi';
 import { enviarResumenCuentaCorrientePorWhatsApp } from '../../reportes/reportes.service';
-import { ID_ASESOR_DIRECTO } from '../estados';
 import type { MensajeEntrante } from '../messageRouter';
 import type { Sesion } from '../session.store';
 
@@ -12,8 +11,8 @@ import type { Sesion } from '../session.store';
  * PDF con los pedidos/entregas pendientes, zona, precio y total (ver
  * reportes.service.ts::enviarResumenCuentaCorrientePorWhatsApp). Si lo pide
  * un cliente común, se le explica y se le ofrece un asesor — regla explícita
- * del dueño (ver estados.ts::ID_ASESOR_DIRECTO, mismo botón que usa el
- * mecanismo de reintentos para escalar directo).
+ * del dueño. El botón es el mismo "Hablar con asesor" del menú, así que pasa
+ * por el formulario obligatorio (ver consultaAsesor.flow.ts).
  */
 export async function handleDetalleMovimientos(m: MensajeEntrante, _sesion: Sesion): Promise<void> {
   const to = m.from;
@@ -24,7 +23,7 @@ export async function handleDetalleMovimientos(m: MensajeEntrante, _sesion: Sesi
   );
   if (cliente?.cuenta_corriente_estado !== 'aprobada') {
     await sendButtons(to, '📊 El resumen de cuenta es para clientes con *cuenta corriente aprobada*. Si creés que ya deberías tenerla:', [
-      { id: ID_ASESOR_DIRECTO, title: '🙋 Hablar con asesor' },
+      { id: 'opt_asesor', title: '🙋 Hablar con asesor' },
     ]);
     return;
   }

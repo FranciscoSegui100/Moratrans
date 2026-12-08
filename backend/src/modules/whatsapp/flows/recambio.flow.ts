@@ -25,6 +25,7 @@ import {
   combinarDireccionConIndicacion,
   normalizarIndicacion,
 } from './ubicacionZona.helper';
+import { derivarSinSalida } from './asesor.flow';
 import type { MensajeEntrante } from '../messageRouter';
 import type { Sesion } from '../session.store';
 
@@ -259,7 +260,6 @@ async function manejarDiaRecambio(m: MensajeEntrante, sesion: Sesion): Promise<v
 
 async function pedirUbicacionNueva(to: string, sesion: Sesion): Promise<void> {
   if (!(await pedirDepartamento(to, '📍 ¿A qué *departamento* es la dirección nueva?'))) {
-    await clearSesion(to);
     return;
   }
   await setSesion({ ...sesion, paso: 'elegir_departamento_recambio' });
@@ -372,8 +372,11 @@ async function manejarMismatchDepartamento(m: MensajeEntrante, sesion: Sesion): 
     [departamentoDetectado],
   );
   if (!tarifa) {
-    await sendText(to, `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía. Escribí *asesor* para coordinarlo.`);
-    await clearSesion(to);
+    await derivarSinSalida(
+      to,
+      `🙁 No tenemos tarifa activa en *${departamentoDetectado}* todavía.`,
+      `${to} quiere un recambio con dirección nueva en ${departamentoDetectado} (zona sin tarifa activa)`,
+    );
     return;
   }
   await avanzarACapaCuatroRecambio(to, sesion, departamentoDetectado, destinoLat, destinoLng, destinoDireccion, true);
@@ -394,8 +397,11 @@ async function manejarUbicacionTexto(m: MensajeEntrante, sesion: Sesion): Promis
     [departamento],
   );
   if (!tarifa) {
-    await sendText(to, `🙁 No tenemos tarifa activa en *${departamento}* todavía. Escribí *asesor* para coordinarlo.`);
-    await clearSesion(to);
+    await derivarSinSalida(
+      to,
+      `🙁 No tenemos tarifa activa en *${departamento}* todavía.`,
+      `${to} quiere un recambio con dirección nueva en ${departamento} (zona sin tarifa activa)`,
+    );
     return;
   }
   await avanzarACapaCuatroRecambio(to, sesion, departamento, null, null, m.texto.trim(), false);
@@ -444,7 +450,6 @@ async function manejarConfirmacionUbicacionNueva(m: MensajeEntrante, sesion: Ses
   }
   if (m.seleccionId === 'ubicacion_cambiar_depto') {
     if (!(await pedirDepartamento(to, '🧮 Elegí el *departamento* correcto:'))) {
-      await clearSesion(to);
       return;
     }
     await setSesion({ ...sesion, paso: 'elegir_departamento_recambio' });

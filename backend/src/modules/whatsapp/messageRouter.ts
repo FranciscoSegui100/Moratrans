@@ -7,13 +7,20 @@ import { DIAS_ALQUILER_ANTES_RETIRO, MENSAJE_BOT_DESACTIVADO } from '../../confi
 import { handleCotizacion, handlePedirNuevoContenedor } from './flows/cotizacion.flow';
 import { handlePago, pedidosAbiertos, opcionesMetodoPago, ofrecerPedidoPendiente, avisarAdjuntoSinContexto } from './flows/pago.flow';
 import { handleChofer } from './flows/chofer.flow';
-import { handleAsesor, escalarAAsesor } from './flows/asesor.flow';
 import { handleRecambio } from './flows/recambio.flow';
 import { handlePedirRetiro } from './flows/pedirRetiro.flow';
 import { handlePedirEntrega } from './flows/pedirEntrega.flow';
 import { iniciarPedidoCatalogo, handlePedidoCatalogo } from './flows/pedidoCatalogo.flow';
 import { handleDetalleMovimientos } from './flows/movimientos.flow';
 import { handleAlargarRetiro } from './flows/alargarRetiro.flow';
+import {
+  OTROS_SERVICIOS,
+  FLUJOS_FORMULARIO_ASESOR,
+  iniciarConsultaAsesor,
+  iniciarFormularioServicio,
+  handleConsultaAsesor,
+  pedirTerminarPrimero,
+} from './flows/consultaAsesor.flow';
 import { contenedoresDelCliente } from '../../services/contenedorCliente.service';
 import { esAsesorDirecto, manejarAsesorDirecto, manejarRespuestaInvalida } from './estados';
 import type { Sesion } from './session.store';
@@ -65,20 +72,6 @@ async function handleVerVencimiento(to: string): Promise<void> {
   });
   await sendText(to, `📅 *Vencimiento de tu contenedor:*\n\n${lineas.join('\n')}`);
 }
-
-/**
- * Rubros del catálogo de WhatsApp, en el mismo orden en que figuran ahí.
- * `opt_serv_contenedores` es el único que el bot resuelve solo (va al flujo
- * de cotización de siempre); el resto escala a un asesor nombrando el rubro.
- */
-const OTROS_SERVICIOS = [
-  { id: 'opt_serv_maquinaria_vial', title: '🚜 Maquinaria vial' },
-  { id: 'opt_serv_maquinaria_agricola', title: '🌾 Maquinaria agrícola' },
-  { id: 'opt_serv_safe_box', title: '🔒 Safe box' },
-  { id: 'opt_serv_camiones', title: '🚛 Camiones' },
-  { id: 'opt_serv_contenedores', title: '📦 Contenedores' },
-  { id: 'opt_serv_aridos', title: '🪨 Áridos' },
-];
 
 /** Submenú "Otros servicios": mismo esquema de un solo paso que enviarMenuGestionar. */
 async function enviarMenuOtrosServicios(to: string): Promise<void> {
@@ -181,6 +174,17 @@ function pideAsesor(m: MensajeEntrante): boolean {
   return t.includes('asesor') || t.includes('humano') || t.includes('operador');
 }
 
+/** Solo el comando, sin nada más ("asesor", "Hablar con asesor"…) — no una respuesta libre que lo menciona de pasada. */
+function esSoloComandoAsesor(m: MensajeEntrante): boolean {
+  if (m.seleccionId === 'opt_asesor') return true;
+  return /^\W*(hablar con (un )?)?(asesor|humano|operador)\W*$/i.test((m.texto ?? '').trim());
+}
+
+/** ¿Hay un flujo a medias? 'menu' no cuenta: es solo "está mirando el menú", no un pedido en curso. */
+function hayFlujoEnCurso(sesion: Sesion): boolean {
+  return !!sesion.flujo && sesion.flujo !== 'menu';
+}
+
 /**
  * Enrutador principal. Decide el flujo según:
  *  1. Si el teléfono pertenece a un chofer -> flujo chofer (exento del punto 1.b).
@@ -251,20 +255,20 @@ export async function enrutar(m: MensajeEntrante): Promise<void> {
     return;
   }
 
-  // "Otros servicios": muestra los rubros del catálogo. A diferencia de
-  // "Hablar con asesor" (pideAsesor, abajo), que primero ofrece self-service
-  // y recién escala tras un par de pedidos (ver handleAsesor), al elegir un
-  // rubro no hay nada que el bot pueda resolver solo — el precio y las
-  // condiciones los define un asesor, así que se escala directo, ya con el
-  // rubro en la alerta. La excepción es "Contenedores", que es el alquiler
-  // de siempre y sigue por el flujo de cotización.
+  // "Otros servicios": muestra los rubros del catálogo. El precio y las
+  // condiciones de un rubro los define un asesor, pero antes de pasarlo el
+  // bot junta todos los datos (formulario obligatorio, ver
+  // consultaAsesor.flow.ts) para que el asesor solo tenga que cotizar. Los
+  // mismos ids llegan también desde "Hablar con asesor" -> "¿Sobre qué es tu
+  // consulta?". "Contenedores" es el alquiler de siempre: lo cotiza el bot.
   if (!enModoHumano && m.seleccionId === 'opt_otros_servicios') {
     return enviarMenuOtrosServicios(m.from);
   }
   const servicio = OTROS_SERVICIOS.find((s) => s.id === m.seleccionId);
-  if (!enModoHumano && servicio && servicio.id !== 'opt_serv_contenedores') {
+  if (!enModoHumano && servicio) {
+    if (servicio.id === 'opt_serv_contenedores') return iniciarPedirContenedor(m, { ...sesion, flujo: null, paso: null, contexto: {} });
     const rubro = servicio.title.replace(/^\S+\s/, ''); // sin el emoji
-    return escalarAAsesor(m.from, sesion, `${m.from} consultó por "${rubro}" (Otros servicios)`);
+    return iniciarFormularioServicio(m.from, rubro);
   }
 
   // Pedido armado en el catálogo de WhatsApp (carrito): no hay precio ni
@@ -278,8 +282,15 @@ export async function enrutar(m: MensajeEntrante): Promise<void> {
     return iniciarPedidoCatalogo(m, sesion);
   }
 
+  // "Asesor" (botón o texto): nunca pasa directo — primero el formulario
+  // obligatorio (consultaAsesor.flow.ts). Con otro flujo a medias, se le pide
+  // terminarlo primero (o salir con "menú"). Dentro de un formulario para el
+  // asesor, una respuesta libre que menciona "asesor" la procesa el propio
+  // formulario; solo se frena el comando pelado.
   if (!enModoHumano && m.tipo !== 'image' && m.tipo !== 'document' && pideAsesor(m)) {
-    return handleAsesor(m, sesion);
+    if (!hayFlujoEnCurso(sesion)) return iniciarConsultaAsesor(m, sesion);
+    const enFormulario = FLUJOS_FORMULARIO_ASESOR.includes(sesion.flujo as string);
+    if (!enFormulario || esSoloComandoAsesor(m)) return pedirTerminarPrimero(m.from);
   }
 
   // 3) Un comprobante (imagen/documento) siempre entra al flujo de pago,
@@ -319,10 +330,11 @@ export async function enrutar(m: MensajeEntrante): Promise<void> {
   if (sesion.flujo === 'pedir_entrega') return handlePedirEntrega(m, sesion);
   if (sesion.flujo === 'alargar_retiro') return handleAlargarRetiro(m, sesion);
   if (sesion.flujo === 'pedido_catalogo') return handlePedidoCatalogo(m, sesion);
+  if (sesion.flujo === 'consulta_asesor') return handleConsultaAsesor(m, sesion);
   if (sesion.flujo === 'pedido_pendiente') return manejarPedidoPendiente(m, sesion);
 
   // 5) Comandos de arranque
-  if (m.seleccionId === 'opt_cotizar' || m.seleccionId === 'opt_serv_contenedores' || t.includes('cotiz') || t.includes('nuevo contenedor') || t.includes('pedir contenedor')) {
+  if (m.seleccionId === 'opt_cotizar' || t.includes('cotiz') || t.includes('nuevo contenedor') || t.includes('pedir contenedor')) {
     return iniciarPedirContenedor(m, sesion);
   }
   if (

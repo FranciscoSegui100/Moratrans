@@ -5,7 +5,7 @@ import { emitAlerta, emitRecursoActualizado } from '../../../config/socket';
 
 import { finalizarRetiro } from '../../../services/retiro.service';
 import { resolverUbicacion } from '../../../services/ubicaciones.service';
-import { DIAS_ALQUILER_ANTES_RETIRO, LIMITE_INTENTOS_INVALIDOS } from '../../../config/bot.config';
+import { DIAS_ALQUILER_ANTES_RETIRO, LIMITE_INTENTOS_INVALIDOS_CHOFER } from '../../../config/bot.config';
 import { avisarSiguienteParadaRuta, avisarSiguienteParadaDesde, avisarChoferViaje, avisarChoferRecambio } from '../../viajes/viajes.routes';
 import { notificarClienteServicioFinalizado } from '../notificacionesCliente';
 import { subirArchivo, detectarExtensionSegura } from '../../../services/storage.service';
@@ -248,7 +248,7 @@ if (chofer.length === 0) {
   // seguido se avisa directo al panel en vez de insistir con el mismo
   // mensaje para siempre.
   const intentosFallidos = await registrarIntentoInvalido(to);
-  if (intentosFallidos < LIMITE_INTENTOS_INVALIDOS) {
+  if (intentosFallidos < LIMITE_INTENTOS_INVALIDOS_CHOFER) {
     await sendText(
       to,
       `🚚 No entendí eso, ${chofer[0].nombre}. Escribí *ruta* para ver qué tenés pendiente, o tocá el botón del aviso correspondiente.`,
@@ -262,7 +262,7 @@ if (chofer.length === 0) {
   // hasta una transición válida, un chofer trabado mandando varios mensajes
   // seguidos recibía el mismo "ya avisé al equipo" una y otra vez, de verdad,
   // por WhatsApp.
-  if (intentosFallidos === LIMITE_INTENTOS_INVALIDOS) {
+  if (intentosFallidos === LIMITE_INTENTOS_INVALIDOS_CHOFER) {
     const [alerta] = await query(
       `INSERT INTO alertas (tipo, referencia_id, mensaje)
        VALUES ('chofer_necesita_ayuda', $1, $2)
