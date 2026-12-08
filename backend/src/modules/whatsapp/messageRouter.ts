@@ -37,12 +37,55 @@ async function enviarMenuGestionar(to: string): Promise<void> {
     '🛠️ Gestionar mi contenedor',
     '¿Qué necesitás hacer con tu contenedor?',
     'Ver opciones',
+    [...OPCIONES_GESTIONAR, { id: 'opt_asesor', title: '🙋 Asesor', description: 'Hablar con una persona del equipo' }],
+  );
+  await setSesion({ telefono: to, flujo: 'menu', paso: null, contexto: {} });
+}
+
+/** Acciones sobre un contenedor ya entregado — las comparten "Gestionar mi contenedor" y el submenú "Contenedores". */
+const OPCIONES_GESTIONAR = [
+  { id: 'opt_pedir_retiro', title: '📥 Retiro anticipado', description: 'Se llenó antes de tiempo: que lo pasen a buscar' },
+  { id: 'opt_recambio', title: '🔄 Recambio', description: 'Cambiar el contenedor lleno por uno vacío' },
+  { id: 'opt_alargar_retiro', title: '⏳ Extender 5 días', description: 'Sumar 5 días más antes de que lo retiremos' },
+  { id: 'opt_ver_vencimiento', title: '📅 Ver vencimiento', description: 'Cuándo vence el alquiler de tu contenedor' },
+];
+
+/** Info del alquiler: ya no va en el saludo (que es genérico para todos los servicios), recién al elegir "Contenedores". */
+const INFO_CONTENEDORES =
+  `📦 Alquiler por ${DIAS_ALQUILER_ANTES_RETIRO} días\n🚛 Retiro y entrega incluida\n📍 Servicio confiable y puntual`;
+
+/**
+ * "📦 Contenedores" (menú principal, "Otros servicios" o "¿Sobre qué es tu
+ * consulta?"): muestra la info del alquiler y sigue con el flujo que
+ * corresponda.
+ *  - Sin contenedor entregado no hay nada que elegir: arranca directo el
+ *    pedido (iniciarPedirContenedor decide cotización o cuenta corriente).
+ *  - Con contenedor: submenú con pedir uno nuevo + las acciones de
+ *    "Gestionar" sueltas (un toque menos que pasar por ese submenú).
+ */
+async function enviarMenuContenedores(m: MensajeEntrante, sesion: Sesion): Promise<void> {
+  const to = m.from;
+  const [[cliente], contenedores] = await Promise.all([
+    query<{ cuenta_corriente_estado: string }>('SELECT cuenta_corriente_estado FROM clientes WHERE telefono = $1', [to]),
+    contenedoresDelCliente(to),
+  ]);
+  const esCuentaCorriente = cliente?.cuenta_corriente_estado === 'aprobada';
+
+  if (contenedores.length === 0) {
+    await sendText(to, `📦 *Alquiler de contenedores*\n\n${INFO_CONTENEDORES}`);
+    return iniciarPedirContenedor(m, { ...sesion, flujo: null, paso: null, contexto: {} });
+  }
+
+  await sendList(
+    to,
+    '📦 Contenedores',
+    `${INFO_CONTENEDORES}\n\n¿Qué necesitás?`,
+    'Ver opciones',
     [
-      { id: 'opt_pedir_retiro', title: '📥 Retiro anticipado', description: 'Se llenó antes de tiempo: que lo pasen a buscar' },
-      { id: 'opt_recambio', title: '🔄 Recambio', description: 'Cambiar el contenedor lleno por uno vacío' },
-      { id: 'opt_alargar_retiro', title: '⏳ Extender 5 días', description: 'Sumar 5 días más antes de que lo retiremos' },
-      { id: 'opt_ver_vencimiento', title: '📅 Ver vencimiento', description: 'Cuándo vence el alquiler de tu contenedor' },
-      { id: 'opt_asesor', title: '🙋 Asesor', description: 'Hablar con una persona del equipo' },
+      esCuentaCorriente
+        ? { id: 'opt_cotizar', title: '📦 Pedir contenedor', description: 'Se confirma solo y se suma a tu cuenta corriente' }
+        : { id: 'opt_cotizar', title: '🧮 Cotizar contenedor', description: 'Pedir uno nuevo — el precio varía según la zona' },
+      ...OPCIONES_GESTIONAR,
     ],
   );
   await setSesion({ telefono: to, flujo: 'menu', paso: null, contexto: {} });
@@ -73,14 +116,18 @@ async function handleVerVencimiento(to: string): Promise<void> {
   await sendText(to, `📅 *Vencimiento de tu contenedor:*\n\n${lineas.join('\n')}`);
 }
 
-/** Submenú "Otros servicios": mismo esquema de un solo paso que enviarMenuGestionar. */
+/**
+ * Submenú "Otros servicios": mismo esquema de un solo paso que
+ * enviarMenuGestionar. Sin "Contenedores": ya tiene su propia opción en el
+ * menú principal.
+ */
 async function enviarMenuOtrosServicios(to: string): Promise<void> {
   await sendList(
     to,
     '📨 Otros servicios',
     '¿Sobre qué servicio querés consultar?',
     'Ver opciones',
-    OTROS_SERVICIOS,
+    OTROS_SERVICIOS.filter((s) => s.id !== 'opt_serv_contenedores'),
   );
   await setSesion({ telefono: to, flujo: 'menu', paso: null, contexto: {} });
 }
@@ -264,9 +311,12 @@ export async function enrutar(m: MensajeEntrante): Promise<void> {
   if (!enModoHumano && m.seleccionId === 'opt_otros_servicios') {
     return enviarMenuOtrosServicios(m.from);
   }
+  if (!enModoHumano && m.seleccionId === 'opt_contenedores') {
+    return enviarMenuContenedores(m, sesion);
+  }
   const servicio = OTROS_SERVICIOS.find((s) => s.id === m.seleccionId);
   if (!enModoHumano && servicio) {
-    if (servicio.id === 'opt_serv_contenedores') return iniciarPedirContenedor(m, { ...sesion, flujo: null, paso: null, contexto: {} });
+    if (servicio.id === 'opt_serv_contenedores') return enviarMenuContenedores(m, sesion);
     const rubro = servicio.title.replace(/^\S+\s/, ''); // sin el emoji
     return iniciarFormularioServicio(m.from, rubro);
   }
@@ -446,77 +496,41 @@ async function manejarPedidoPendiente(m: MensajeEntrante, sesion: Sesion): Promi
 }
 
 /**
- * Menú principal, mismo esquema de 5 ítems para todos (ver diagrama
- * aprobado) — solo cambian el saludo y qué ítems se muestran:
- *  - "Cotizar" / "Pedir un contenedor": siempre visible, un solo botón (ver
- *    iniciarPedirContenedor — el camino interno varía según el cliente).
- *  - "Gestionar mi contenedor": solo si ya tiene uno entregado.
- *  - "Enviar comprobante de pago": siempre visible.
+ * Menú principal, por servicios (pedido del dueño): el saludo es genérico
+ * para todos los rubros — la info del alquiler de contenedores aparece
+ * recién al elegir "📦 Contenedores" (ver enviarMenuContenedores), que es
+ * también donde están pedir uno nuevo y gestionar el que ya tiene.
+ *  - "Contenedores", "Otros servicios", "Enviar comprobante" y "Asesor": siempre.
  *  - "Resumen de cuenta": solo cuenta corriente aprobada. Si un cliente
  *    común lo pide por texto libre, handleDetalleMovimientos ya le explica
  *    que es exclusivo de cuenta corriente y ofrece asesor.
- *  - "Asesor": siempre.
  */
 async function enviarMenuPrincipal(to: string): Promise<void> {
   const [cliente] = await query<{ nombre: string; cuenta_corriente_estado: string }>(
     'SELECT nombre, cuenta_corriente_estado FROM clientes WHERE telefono = $1',
     [to],
   );
-  const tieneContenedor = (await contenedoresDelCliente(to)).length > 0;
   const esCuentaCorriente = cliente?.cuenta_corriente_estado === 'aprobada';
-
-  // Cuenta corriente: menú propio, no el genérico. No "cotiza" (no paga en
-  // el momento, el pedido se confirma solo y se acumula en su cuenta), así
-  // que el copy no puede ser el mismo que el de un cliente que sí necesita
-  // ver un precio antes de decidir — y como es una relación recurrente
-  // (varios contenedores a lo largo del tiempo), se le ofrece todo lo que
-  // puede necesitar sin tener que escribir texto libre para encontrarlo.
   const saludo = cliente?.nombre && cliente.nombre !== 'Sin nombre' ? `👋 ¡Hola, ${cliente.nombre.split(' ')[0]}!` : '👋 ¡Hola!';
-  const beneficios = `📦 Alquiler por ${DIAS_ALQUILER_ANTES_RETIRO} días\n🚛 Retiro y entrega incluida\n📍 Servicio confiable y puntual`;
-
-  if (esCuentaCorriente) {
-    await sendList(
-      to,
-      saludo,
-      'Soy el asistente virtual de *MoraTrans* 🚚 — más de 30 años de experiencia en transporte y logística de contenedores.\n\n' +
-        `${beneficios}\n\n` +
-        'Tenés *cuenta corriente activa* — ¿en qué te ayudo hoy?\n\n' +
-        '_Escribí *menú* cuando quieras volver acá, y *asesor* si preferís hablar con una persona._',
-      'Ver opciones',
-      [
-        { id: 'opt_cotizar', title: '📦 Pedir contenedor', description: 'El pedido se confirma solo y se suma a tu cuenta corriente' },
-        ...(tieneContenedor
-          ? [{ id: 'opt_gestionar', title: '🛠️ Gestionar contenedor', description: 'Retiro anticipado, cambio de contenedor o extensión del plazo' }]
-          : []),
-        { id: 'opt_detalle_movimientos', title: '📊 Resumen de cuenta', description: 'Descargá el detalle de tus entregas y retiros en Excel' },
-        { id: 'opt_pagar', title: '💸 Enviar comprobante', description: 'Si querés transferir algo a tu cuenta corriente ahora' },
-        { id: 'opt_otros_servicios', title: '📨 Otros servicios', description: 'Maquinaria, safe box, camiones, áridos y más' },
-        { id: 'opt_asesor', title: '🙋 Hablar con asesor', description: 'Te comunicamos con una persona del equipo de MoraTrans' },
-      ],
-    );
-    await setSesion({ telefono: to, flujo: 'menu', paso: null, contexto: {} });
-    return;
-  }
-
-  const opciones = [
-    { id: 'opt_cotizar', title: '🧮 Cotizar contenedor', description: 'Pedido nuevo — el precio varía según la zona de entrega' },
-    ...(tieneContenedor
-      ? [{ id: 'opt_gestionar', title: '🛠️ Gestionar contenedor', description: 'Retiro anticipado, cambio de contenedor o extensión del plazo' }]
-      : []),
-    { id: 'opt_pagar', title: '💸 Enviar comprobante', description: 'Mandá la foto o PDF de tu transferencia para que la validemos' },
-    { id: 'opt_otros_servicios', title: '📨 Otros servicios', description: 'Maquinaria, safe box, camiones, áridos y más' },
-    { id: 'opt_asesor', title: '🙋 Hablar con asesor', description: 'Te comunicamos con una persona del equipo de MoraTrans' },
-  ];
 
   await sendList(
     to,
     saludo,
-    'Soy el asistente virtual de *MoraTrans* 🚚 — más de 30 años de experiencia en transporte y logística de contenedores.\n\n' +
-      `${beneficios}\n\n` +
-      '¿En qué te puedo ayudar hoy?\n\n' +
-      '_Escribí *menú* cuando quieras volver acá, y *asesor* si preferís hablar con una persona._',
+    'Soy el asistente virtual de *MoraTrans* 🚚 — más de 30 años de experiencia en transporte y logística.\n\n' +
+      (esCuentaCorriente ? 'Tenés *cuenta corriente activa* — ¿en qué te ayudo hoy?' : '¿En qué te puedo ayudar hoy?') +
+      '\n\n_Escribí *menú* cuando quieras volver acá, y *asesor* si preferís hablar con una persona._',
     'Ver opciones',
-    opciones,
+    [
+      { id: 'opt_contenedores', title: '📦 Contenedores', description: 'Alquiler, pedidos y gestión de tu contenedor' },
+      ...(esCuentaCorriente
+        ? [{ id: 'opt_detalle_movimientos', title: '📊 Resumen de cuenta', description: 'Descargá el detalle de tus entregas y retiros en Excel' }]
+        : []),
+      { id: 'opt_otros_servicios', title: '📨 Otros servicios', description: 'Maquinaria, safe box, camiones, áridos y más' },
+      esCuentaCorriente
+        ? { id: 'opt_pagar', title: '💸 Enviar comprobante', description: 'Si querés transferir algo a tu cuenta corriente ahora' }
+        : { id: 'opt_pagar', title: '💸 Enviar comprobante', description: 'Mandá la foto o PDF de tu transferencia para que la validemos' },
+      { id: 'opt_asesor', title: '🙋 Hablar con asesor', description: 'Te comunicamos con una persona del equipo de MoraTrans' },
+    ],
   );
 
   // Sin esto, un cliente parado en el menú principal (que todavía no eligió
